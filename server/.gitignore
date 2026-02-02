@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+coverage/
+*.pdf
+*.tex
+*.aux
+*.log
+*.out
+/tmp/
+.eslintcache
+
+# Project documentation and notes
+.scribbles/

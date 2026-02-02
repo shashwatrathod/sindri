@@ -1,0 +1,4 @@
+.agent
+.scribbles
+*.env
+*/node_modules
