@@ -1,217 +1,238 @@
 /**
  * Controller for Project endpoints.
- * Handles HTTP request/response, delegates business logic to service.
+ * Uses tsoa decorators for OpenAPI spec generation and route handling.
  */
 
-import type {Request, Response, NextFunction} from 'express';
+import type {Request as ExpressRequest} from 'express';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Path,
+  Post,
+  Put,
+  Query,
+  Request,
+  Response,
+  Route,
+  Security,
+  SuccessResponse,
+} from 'tsoa';
 import {ProjectService} from '../services/ProjectService';
 import {ProjectRepository} from '../repositories/ProjectRepository';
-import {successResponse} from '../utils/response';
 import type {
   CreateProjectRequest,
-  ListProjectsQuery,
+  DeleteProjectResponse,
+  ListProjectsResponse,
+  ProjectDetailResponse,
   UpdateProjectNameRequest,
   UpdateResumeContentRequest,
 } from '../types/project.types';
+import type {ErrorResponse} from '../types/error.types';
 
 /**
- * Project controller class.
- * Each method handles a specific HTTP endpoint.
+ * Project controller class with tsoa decorators for OpenAPI spec generation
  */
-export class ProjectController {
+@Route('projects')
+@Security('user_id_header')
+export class ProjectController extends Controller {
   private readonly projectService: ProjectService;
 
   constructor() {
-    // Initialize dependencies
+    super();
     const projectRepository = new ProjectRepository();
     this.projectService = new ProjectService(projectRepository);
   }
 
   /**
-   * POST /api/projects - Create new project
+   * Create a new project
+   * @param request Express request object containing user info
+   * @param requestBody Project creation data
+   * @returns The created project
    */
-  createProject = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const data: CreateProjectRequest = req.body;
+  @Post()
+  @SuccessResponse('201', 'Created')
+  @Response<ErrorResponse>('400', 'Bad Request')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  @Response<ErrorResponse>('409', 'Conflict - Project name already exists')
+  public async createProject(
+    @Request() request: ExpressRequest,
+    @Body() requestBody: CreateProjectRequest,
+  ): Promise<ProjectDetailResponse> {
+    const userId = request.user!.userId;
+    const project = await this.projectService.createProject(
+      userId,
+      requestBody,
+    );
 
-      const project = await this.projectService.createProject(userId, data);
-
-      res.status(201).json(
-        successResponse({
-          _id: project._id.toString(),
-          name: project.name,
-          userId: project.userId,
-          resumeContent: project.resumeContent,
-          createdAt: project.createdAt.toISOString(),
-          updatedAt: project.updatedAt.toISOString(),
-        }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  };
+    this.setStatus(201);
+    return {
+      _id: project._id.toString(),
+      name: project.name,
+      userId: project.userId,
+      resumeContent: project.resumeContent,
+      resumes: [],
+      createdAt: project.createdAt.toISOString(),
+      updatedAt: project.updatedAt.toISOString(),
+    };
+  }
 
   /**
-   * GET /api/projects - List projects
+   * List all projects for the authenticated user
+   * @param request Express request object containing user info
+   * @param page Page number for pagination (default: 1)
+   * @param limit Items per page (default: 10, max: 100)
+   * @param sort Sort order (e.g., 'name', '-createdAt')
+   * @param search Search query for project names
+   * @returns Paginated list of projects
    */
-  getProjects = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const query: ListProjectsQuery = {
-        page: req.query.page
-          ? parseInt(req.query.page as string, 10)
-          : undefined,
-        limit: req.query.limit
-          ? parseInt(req.query.limit as string, 10)
-          : undefined,
-        sort: req.query.sort as string | undefined,
-        search: req.query.search as string | undefined,
-      };
+  @Get()
+  @SuccessResponse('200', 'OK')
+  @Response<ErrorResponse>('400', 'Bad Request')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  public async getProjects(
+    @Request() request: ExpressRequest,
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Query() sort?: string,
+    @Query() search?: string,
+  ): Promise<ListProjectsResponse> {
+    const userId = request.user!.userId;
+    const result = await this.projectService.listProjects(userId, {
+      page,
+      limit,
+      sort,
+      search,
+    });
 
-      const result = await this.projectService.listProjects(userId, query);
-
-      res.status(200).json(successResponse(result));
-    } catch (error) {
-      next(error);
-    }
-  };
+    return result;
+  }
 
   /**
-   * GET /api/projects/:projectId - Get project by ID
+   * Get a specific project by ID
+   * @param request Express request object containing user info
+   * @param projectId MongoDB ObjectId of the project
+   * @returns Project details
    */
-  getProjectById = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const {projectId} = req.params;
+  @Get('{projectId}')
+  @SuccessResponse('200', 'OK')
+  @Response<ErrorResponse>('400', 'Bad Request - Invalid project ID')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  @Response<ErrorResponse>('404', 'Not Found')
+  public async getProjectById(
+    @Request() request: ExpressRequest,
+    @Path() projectId: string,
+  ): Promise<ProjectDetailResponse> {
+    const userId = request.user!.userId;
+    const project = await this.projectService.getProjectById(projectId, userId);
 
-      const project = await this.projectService.getProjectById(
-        projectId,
-        userId,
-      );
-
-      // TODO: Populate resumes when Resume model exists
-      res.status(200).json(
-        successResponse({
-          _id: project._id.toString(),
-          name: project.name,
-          userId: project.userId,
-          resumeContent: project.resumeContent,
-          resumes: [], // Placeholder
-          createdAt: project.createdAt.toISOString(),
-          updatedAt: project.updatedAt.toISOString(),
-        }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  };
+    return {
+      _id: project._id.toString(),
+      name: project.name,
+      userId: project.userId,
+      resumeContent: project.resumeContent,
+      resumes: [],
+      createdAt: project.createdAt.toISOString(),
+      updatedAt: project.updatedAt.toISOString(),
+    };
+  }
 
   /**
-   * PUT /api/projects/:projectId - Update project name
+   * Update a project's name
+   * @param request Express request object containing user info
+   * @param projectId MongoDB ObjectId of the project
+   * @param requestBody New project name
+   * @returns Updated project
    */
-  updateProjectName = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const {projectId} = req.params;
-      const {name}: UpdateProjectNameRequest = req.body;
+  @Put('{projectId}')
+  @SuccessResponse('200', 'OK')
+  @Response<ErrorResponse>('400', 'Bad Request')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  @Response<ErrorResponse>('404', 'Not Found')
+  @Response<ErrorResponse>('409', 'Conflict - Project name already exists')
+  public async updateProjectName(
+    @Request() request: ExpressRequest,
+    @Path() projectId: string,
+    @Body() requestBody: UpdateProjectNameRequest,
+  ): Promise<ProjectDetailResponse> {
+    const userId = request.user!.userId;
+    const project = await this.projectService.updateProjectName(
+      projectId,
+      userId,
+      requestBody.name,
+    );
 
-      const project = await this.projectService.updateProjectName(
-        projectId,
-        userId,
-        name,
-      );
-
-      res.status(200).json(
-        successResponse({
-          _id: project._id.toString(),
-          name: project.name,
-          userId: project.userId,
-          resumeContent: project.resumeContent,
-          createdAt: project.createdAt.toISOString(),
-          updatedAt: project.updatedAt.toISOString(),
-        }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  };
+    return {
+      _id: project._id.toString(),
+      name: project.name,
+      userId: project.userId,
+      resumeContent: project.resumeContent,
+      resumes: [],
+      createdAt: project.createdAt.toISOString(),
+      updatedAt: project.updatedAt.toISOString(),
+    };
+  }
 
   /**
-   * PUT /api/projects/:projectId/content - Update resume content
+   * Update a project's resume content
+   * @param request Express request object containing user info
+   * @param projectId MongoDB ObjectId of the project
+   * @param content Updated resume content sections
+   * @returns Updated project with new content
    */
-  updateResumeContent = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const {projectId} = req.params;
-      const content: UpdateResumeContentRequest = req.body;
+  @Put('{projectId}/content')
+  @SuccessResponse('200', 'OK')
+  @Response<ErrorResponse>('400', 'Bad Request')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  @Response<ErrorResponse>('404', 'Not Found')
+  public async updateResumeContent(
+    @Request() request: ExpressRequest,
+    @Path() projectId: string,
+    @Body() content: UpdateResumeContentRequest,
+  ): Promise<Partial<ProjectDetailResponse>> {
+    const userId = request.user!.userId;
+    const project = await this.projectService.updateResumeContent(
+      projectId,
+      userId,
+      content,
+    );
 
-      const project = await this.projectService.updateResumeContent(
-        projectId,
-        userId,
-        content,
-      );
-
-      res.status(200).json(
-        successResponse({
-          _id: project._id.toString(),
-          name: project.name,
-          resumeContent: project.resumeContent,
-          updatedAt: project.updatedAt.toISOString(),
-        }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  };
+    return {
+      _id: project._id.toString(),
+      name: project.name,
+      resumeContent: project.resumeContent,
+      updatedAt: project.updatedAt.toISOString(),
+    };
+  }
 
   /**
-   * DELETE /api/projects/:projectId - Delete project
+   * Delete a project
+   * @param request Express request object containing user info
+   * @param projectId MongoDB ObjectId of the project
+   * @param cascade Whether to delete associated resumes (default: false)
+   * @returns Deletion confirmation with count of deleted resumes
    */
-  deleteProject = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId = req.user!.userId;
-      const {projectId} = req.params;
-      const cascade = req.query.cascade === 'true';
+  @Delete('{projectId}')
+  @SuccessResponse('200', 'OK')
+  @Response<ErrorResponse>('400', 'Bad Request')
+  @Response<ErrorResponse>('401', 'Unauthorized')
+  @Response<ErrorResponse>('404', 'Not Found')
+  public async deleteProject(
+    @Request() request: ExpressRequest,
+    @Path() projectId: string,
+    @Query() cascade?: boolean,
+  ): Promise<DeleteProjectResponse> {
+    const userId = request.user!.userId;
+    const result = await this.projectService.deleteProject(
+      projectId,
+      userId,
+      cascade || false,
+    );
 
-      const result = await this.projectService.deleteProject(
-        projectId,
-        userId,
-        cascade,
-      );
-
-      res.status(200).json(
-        successResponse({
-          message: 'Project deleted successfully',
-          ...result,
-        }),
-      );
-    } catch (error) {
-      next(error);
-    }
-  };
+    return {
+      message: 'Project deleted successfully',
+      ...result,
+    };
+  }
 }

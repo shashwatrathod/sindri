@@ -2,8 +2,9 @@ import express, {Request, Response} from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
+import swaggerUi from 'swagger-ui-express';
 import connectDB from './config/db';
-import projectRoutes from './routes/projectRoutes';
+import {RegisterRoutes} from './generated/routes';
 import {errorHandler} from './middleware/errorHandler';
 
 // Load env vars
@@ -34,8 +35,24 @@ app.get('/', (req: Request, res: Response) => {
   res.send('Sindri Resume Builder API is running');
 });
 
-// API Routes
-app.use('/api/projects', projectRoutes);
+// Swagger Documentation
+app.use(
+  '/api-docs',
+  swaggerUi.serve,
+  swaggerUi.setup(undefined, {
+    swaggerOptions: {
+      url: '/swagger.json',
+    },
+  }),
+);
+
+// Serve OpenAPI JSON spec
+app.get('/swagger.json', (req: Request, res: Response) => {
+  res.sendFile('generated/swagger.json', {root: './src'});
+});
+
+// Register tsoa-generated routes
+RegisterRoutes(app);
 
 // Error Handler (must be last)
 app.use(errorHandler);
